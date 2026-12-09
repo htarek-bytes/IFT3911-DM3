@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IFT3911 - DM3 - Partie de Tarek</title>
+<style>
+*{box-sizing:border-box}body{max-width:960px;margin:48px auto 80px;padding:0 32px;color:#171717;background:white;font-family:Georgia,'Times New Roman',serif;font-size:17px;line-height:1.6}h1{font-size:30px;font-weight:normal;line-height:1.2;margin-bottom:10px}h2{font-size:23px;font-weight:normal;margin:42px 0 14px;border-bottom:1px solid #aaa;padding-bottom:7px}h3{font-size:19px;margin-top:27px}header{border-bottom:1px solid #333;padding-bottom:18px}header p{margin:5px 0}.note,figcaption{font-size:14px;color:#444}table{border-collapse:collapse;width:100%;font-size:15px;margin:18px 0}th,td{border-bottom:1px solid #bbb;text-align:left;padding:9px 8px;vertical-align:top}th{font-weight:bold}a{color:inherit;text-underline-offset:3px}figure{margin:28px 0}figure img{display:block;max-width:100%;height:auto;border:1px solid #ddd}figcaption{margin-top:8px}code,pre{font-family:Consolas,'Courier New',monospace;font-size:13px}pre{white-space:pre-wrap;overflow-wrap:anywhere;border-left:2px solid #bbb;padding:8px 16px;line-height:1.5}details{margin:14px 0}summary{cursor:pointer}ul{padding-left:24px}nav{font-size:15px;margin:22px 0}nav a{margin-right:15px}@media(max-width:600px){body{padding:0 18px;margin-top:24px;font-size:16px}table{font-size:13px}}@media print{body{max-width:none;margin:0;padding:0;font-size:11pt}h2,h3{break-after:avoid}figure{break-inside:avoid}a{text-decoration:none}nav{display:none}details>pre{display:block}figure img{max-height:600px;object-fit:contain}}
+</style></head><body>
+<header><h1>IFT3911, devoir maison 3</h1><p>Patrons de conception du système de réservation</p><p>Partie de Tarek : Fabrique, Singleton, Commande, Façade et paquets</p></header>
+<nav><a href="#depart">Point de départ</a><a href="#fabrique">Fabrique</a><a href="#singleton">Singleton</a><a href="#commande">Commande</a><a href="#facade">Façade</a><a href="#paquets">Paquets</a><a href="#qualite">Discussion</a><a href="#java">Java</a><a href="#sources">Sources</a></nav>
+<h2>Informations générales</h2>
+<table><tr><th>Membre</th><th>4 derniers chiffres du matricule</th><th>Courriel</th><th>Temps consacré au DM3</th></tr>
+<tr><td>Tarek Hireche</td><td>0189</td><td>tarik.hireche@umontreal.ca</td><td>À renseigner avant la remise</td></tr>
+<tr><td>Martial Nemadeu Ngamako</td><td>0750</td><td>martial.nemadeu.ngamako@umontreal.ca</td><td>À renseigner avant la remise</td></tr></table>
+<p class="note">Les noms, matricules et courriels sont repris du rapport du DM2. Le temps du DM3 doit être indiqué par chaque membre. La personne qui soumet le ZIP sur StudiUM reste à confirmer pour ce devoir.</p>
+<h2 id="depart">1. Ce qu’on reprend du DM2</h2>
+<p>On est repartis du système de réservation du DM2. On garde notamment les noms <code>PointDeService</code>, <code>Transporteur</code>, <code>Voyage</code> et leurs versions pour l’avion, le train et le bateau. Le modèle séparait déjà ces familles. Il contenait aussi <code>SystemeReservation</code>, qui servait de point d’entrée. Je voulais donc améliorer cette base plutôt que changer tous les noms.</p>
+<p>Au départ, l’option la plus simple était de reprendre les opérations sur les vols. En relisant l’énoncé, j’ai retenu une solution commune aux trois modes : les fabriques doivent aussi gérer les gares, les ports, les lignes et les compagnies. La même remarque s’applique aux commandes : annuler un prix doit être possible, pas seulement annuler la création d’un vol. <a href="#s1">[1, p. 1-2]</a></p>
+<p>Le fichier <a href="Design/projet-DM3-Tarek.vpp">projet-DM3-Tarek.vpp</a> contient les sept nouveaux diagrammes, dont les noms commencent par <code>DM3</code>. Les dix-sept diagrammes précédents sont conservés avec le préfixe <code>DM2 reference</code>. Dans le modèle, le paquet <code>reservation</code> regroupe la version Java de cette partie. Les anciens éléments restent la référence du DM2 ; ils ne constituent pas une deuxième application à exécuter.</p>
+<h3>Hypothèses retenues</h3>
+<ul><li>Les données restent en mémoire. Elles sont recréées au démarrage et ne sont pas conservées après la fermeture.</li>
+<li>Un identifiant ne change pas lors d’une modification. Pour un lieu ou un transporteur, il combine le type et le code, normalisé en majuscules. Pour un vol, il comprend le code de compagnie et quatre chiffres.</li>
+<li>Les escales sont données dans l’ordre, départ et arrivée compris. Une croisière revient à son port de départ, passe par au moins trois ports distincts et dure au plus quatorze jours.</li>
+<li>On annule les opérations dans l’ordre inverse de leur exécution. Le rétablissement d’une opération annulée n’est pas demandé.</li>
+<li>On refuse la suppression d’un lieu ou d’un transporteur encore utilisé par un voyage. Sa modification est possible et met à jour les références des voyages concernés.</li>
+<li>Cette version console utilise un seul historique, dans un seul fil d’exécution. Le nom de classe tarifaire est une clé de tarif. Il devra être relié aux sections et places du modèle commun lors de l’intégration.</li></ul>
+<h2 id="fabrique">2. Fabrique</h2>
+<p><strong>Variante retenue : fabrique abstraite.</strong> Je me suis d’abord demandé s’il suffisait d’avoir une méthode qui choisit une classe selon le mode de transport. Le problème est qu’on ne crée pas qu’un voyage : on crée une famille d’objets qui doivent aller ensemble. On a donc une fabrique aérienne, une ferroviaire et une maritime, derrière la même classe abstraite <code>FabriqueTransport</code>. C’est le cas présenté dans le cours sur les familles de produits. <a href="#s2">[2, p. 18-23 du PDF]</a></p>
+<table><tr><th>Fabrique</th><th>Point de service</th><th>Transporteur</th><th>Voyage</th></tr>
+<tr><td>FabriqueAerienne</td><td>Aeroport</td><td>CompagnieAerienne</td><td>VoyageAerien</td></tr>
+<tr><td>FabriqueFerroviaire</td><td>Gare</td><td>LigneTrain</td><td>VoyageFerroviaire</td></tr>
+<tr><td>FabriqueMaritime</td><td>Port</td><td>CompagnieCroisiere</td><td>VoyageMaritime</td></tr></table>
+<p>Le code client utilise <code>creerPointDeService</code>, <code>creerTransporteur</code> et <code>creerVoyage</code>. Il ne choisit pas directement la classe du produit. Les fabriques concrètes peuvent préciser les types retournés, tout en respectant les retours généraux de la fabrique abstraite. Une fabrique refuse un transporteur ou une escale d’une autre famille.</p>
+<figure><a href="Design/01-fabrique-classes.png"><img src="Design/01-fabrique-classes.png" alt="Figure 1. Classes du patron Fabrique. Les détails internes des produits sont masqués dans cette vue pour faire ressortir les familles."></a><figcaption>Figure 1. Classes du patron Fabrique. Les détails internes des produits sont masqués dans cette vue pour faire ressortir les familles. Cliquer sur l’image pour lire les détails.</figcaption></figure><h3>Séquence de création</h3><p>La séquence montre la création d’un vol. On récupère la fabrique aérienne, puis on crée deux aéroports distincts, une compagnie et un voyage. Les messages de création correspondent aux constructeurs Java. Le même déroulement s’applique aux deux autres modes avec leur fabrique. Le catalogue reçoit ensuite les objets par la façade et les commandes.</p><figure><a href="Design/02-fabrique-sequence.png"><img src="Design/02-fabrique-sequence.png" alt="Figure 2. Création des produits de la famille aérienne."></a><figcaption>Figure 2. Création des produits de la famille aérienne. Cliquer sur l’image pour lire les détails.</figcaption></figure><h3>Ce que ce choix apporte</h3><p>On évite de répéter les choix entre avion, train et bateau à chaque création. Si on ajoute une famille, on ajoute ses produits et sa fabrique. Il reste un choix initial dans <code>SystemeReservation.fabrique(mode)</code> : ce point doit aussi être modifié pour reconnaître le nouveau mode. Je ne prétends donc pas que l’ajout d’un mode ne change aucune ligne existante.</p><p>La limite de la fabrique abstraite est l’ajout d’un nouveau genre de produit : il faut alors étendre son interface et les trois fabriques. Le cours souligne ce compromis. Ici, les trois genres demandés sont connus, donc ce choix reste raisonnable. <a href="#s2">[2, p. 23-26 du PDF]</a></p>
+<h2 id="singleton">3. Singleton</h2>
+<p><strong>Variante retenue : instance créée à l’initialisation de la classe.</strong> Chaque fabrique concrète possède son propre champ privé <code>static final INSTANCE</code>, un constructeur privé et une méthode publique statique <code>getInstance()</code>. Deux appels à cette méthode donnent la même fabrique. On a donc trois instances de fabrique au total, une par famille. Les voyages et les lieux créés restent des objets distincts.</p>
+<p>J’ai choisi cette forme plutôt qu’une initialisation manuelle au premier appel. Les fabriques ne gardent aucune donnée de réservation et leur construction est légère. On n’a donc pas besoin d’ajouter un verrou ou un double test dans <code>getInstance()</code>. L’association entre fabrique abstraite et Singleton est aussi mentionnée dans les notes du cours. <a href="#s2">[2, p. 23 du PDF]</a></p>
+<figure><a href="Design/03-singleton-classes.png"><img src="Design/03-singleton-classes.png" alt="Figure 3. Singleton des trois fabriques. Les membres soulignés sont statiques ; le signe moins indique un accès privé."></a><figcaption>Figure 3. Singleton des trois fabriques. Les membres soulignés sont statiques ; le signe moins indique un accès privé. Cliquer sur l’image pour lire les détails.</figcaption></figure><p>Ce choix est imposé pour les fabriques par l’énoncé. Je ne l’ai pas étendu à tout le système : le catalogue et l’historique appartiennent à une instance de <code>SystemeReservation</code>. Cela évite que deux systèmes indépendants partagent leurs données par accident.</p>
+<h2 id="commande">4. Commande</h2>
+<p><strong>Variante retenue : commandes réversibles avec un historique commun.</strong> L’interface <code>Commande</code> contient <code>executer()</code> et <code>annuler()</code>. <code>HistoriqueCommandes</code> exécute une commande puis la range dans une pile. Lorsqu’on annule, il prend la plus récente.</p>
+<p>Au départ, on pourrait annuler une création simplement en supprimant l’objet créé. Ce n’est pas suffisant pour une modification ou une suppression : il faut aussi retrouver les anciennes valeurs et les anciens prix. J’ai donc retenu une copie de l’état du catalogue avant chaque changement. La classe <code>CommandeCatalogue</code> garde cet état et celui obtenu après l’exécution. Les commandes concrètes indiquent seulement l’action à appliquer.</p>
+<table><tr><th>Commande</th><th>Action</th><th>Effet de l’annulation</th></tr>
+<tr><td>CreerEntite</td><td>Ajouter un lieu, un transporteur ou un voyage</td><td>Retrouver l’état avant l’ajout</td></tr>
+<tr><td>ModifierEntite</td><td>Remplacer les données d’une entité existante</td><td>Rétablir l’ancienne entité et les anciennes références</td></tr>
+<tr><td>SupprimerEntite</td><td>Supprimer une entité autorisée</td><td>Restaurer l’entité et ses tarifs éventuels</td></tr>
+<tr><td>AffecterPrix</td><td>Créer ou remplacer le tarif d’une classe pour un voyage</td><td>Rétablir l’ancien tarif ou retirer le premier tarif ajouté</td></tr></table>
+<figure><a href="Design/04-commande-classes.png"><img src="Design/04-commande-classes.png" alt="Figure 4. Commandes, historique et catalogue. Etat est la classe interne Catalogue.Etat dans Java."></a><figcaption>Figure 4. Commandes, historique et catalogue. Etat est la classe interne Catalogue.Etat dans Java. Cliquer sur l’image pour lire les détails.</figcaption></figure><p>Le catalogue est l’objet qui réalise réellement les changements. La façade crée les commandes, et l’historique connaît seulement l’interface <code>Commande</code>. Pour une nouvelle action administrative, on peut donc ajouter une commande sans réécrire la pile. Le lien entre la commande et l’objet qui sait agir est aussi abordé dans les questions du cours. <a href="#s3">[3, p. 32]</a></p>
+<h3>Une annulation qui conserve les données</h3><p>Les objets du domaine et les collections d’un état ne changent pas après leur création. Quand on modifie un lieu utilisé par un voyage, le catalogue reconstruit les références concernées et publie le nouvel état seulement si toute l’opération réussit. L’ancien état reste intact pour l’annulation. Si une opération échoue, elle ne rejoint pas l’historique. Si une annulation échoue, elle n’en est pas retirée.</p>
+<p>Avant de restaurer un état, on vérifie que le catalogue est encore dans l’état attendu. Cela évite d’effacer silencieusement un changement fait en dehors de l’historique. Dans l’application, la façade fait passer les changements par les commandes. Les consultations n’entrent pas dans la pile puisqu’elles ne changent aucune donnée.</p>
+<figure><a href="Design/05-commande-sequence.png"><img src="Design/05-commande-sequence.png" alt="Figure 5. Affectation d’un prix puis annulation. Les méthodes executer et annuler sont héritées de CommandeCatalogue par AffecterPrix."></a><figcaption>Figure 5. Affectation d’un prix puis annulation. Les méthodes executer et annuler sont héritées de CommandeCatalogue par AffecterPrix. Cliquer sur l’image pour lire les détails.</figcaption></figure><p>Cette solution fait des copies de collections et garde un historique sans limite. Elle utilise donc plus de mémoire qu’une commande qui ne mémorise que quelques anciennes valeurs. Pour les données en mémoire du devoir, j’ai préféré ce fonctionnement simple à vérifier. Dans une application plus grosse, on pourrait limiter l’historique ou mémoriser seulement les changements nécessaires.</p>
+<h2 id="facade">5. Façade, patron additionnel</h2>
+<p><strong>Variante retenue : façade de sous-système.</strong> Le DM2 avait déjà <code>SystemeReservation</code> comme point d’entrée. Je garde ce rôle au lieu d’ajouter une nouvelle façade concurrente. Dans cette partie, elle expose les créations, modifications, suppressions, tarifs et annulations.</p>
+<p>Par exemple, le client appelle <code>affecterPrix(id, classe, montant)</code>. Il n’a pas besoin de construire lui-même une commande ni de connaître la pile de l’historique. La façade s’occupe de cette coordination. Le catalogue garde les règles sur les données ; la façade ne les recopie pas. C’est la porte d’entrée qui cache les communications internes décrite dans le cours. <a href="#s3">[3, p. 5-7]</a></p>
+<figure><a href="Design/06-facade-classes.png"><img src="Design/06-facade-classes.png" alt="Figure 6. SystemeReservation présente les services de création et d’administration."></a><figcaption>Figure 6. SystemeReservation présente les services de création et d’administration. Cliquer sur l’image pour lire les détails.</figcaption></figure><p>Le risque serait de mettre toutes les règles dans cette classe. J’ai donc gardé ses méthodes courtes : elles délèguent aux fabriques, aux commandes ou au catalogue. Lors de l’intégration avec Martial, on complétera ce même point d’entrée pour les cas d’utilisation de réservation et de paiement.</p>
+<h2 id="paquets">6. Diagramme de paquets</h2>
+<p>Je n’ai pas créé un paquet pour chaque patron. Les fabriques et leurs Singletons restent ensemble dans <code>creation</code>, puisqu’ils changent pour les mêmes raisons. Les commandes et le catalogue sont regroupés dans <code>administration</code>. Le paquet <code>domaine</code> contient les entités communes, et <code>application</code> fournit le point d’entrée et la démonstration.</p>
+<figure><a href="Design/07-paquets.png"><img src="Design/07-paquets.png" alt="Figure 7. Dépendances entre les quatre paquets Java fournis, sous le paquet racine reservation."></a><figcaption>Figure 7. Dépendances entre les quatre paquets Java fournis, sous le paquet racine reservation. Cliquer sur l’image pour lire les détails.</figcaption></figure><table><tr><th>Paquet</th><th>Rôle</th><th>Dépend de</th></tr>
+<tr><td>application</td><td>Façade et démarrage</td><td>creation, administration, domaine</td></tr>
+<tr><td>creation</td><td>Créer les familles de produits</td><td>domaine</td></tr>
+<tr><td>administration</td><td>Conserver les entités, exécuter et annuler les changements</td><td>domaine</td></tr>
+<tr><td>domaine</td><td>Décrire les lieux, transporteurs et voyages</td><td>Aucun autre paquet du projet</td></tr></table>
+<p>Dans cette partie, les dépendances ne forment pas de cycle. Le domaine ne connaît ni la façade ni l’historique. Cette organisation suit l’idée du cours de regrouper les responsabilités liées et de limiter les dépendances. Le diagramme représente le Java livré ici ; on devra le vérifier de nouveau après l’intégration des paquets de Martial. <a href="#s4">[4, p. 22-29]</a></p>
+<h2 id="qualite">7. Ce qui s’améliore par rapport au DM2</h2>
+<p>Je ne voulais pas seulement ajouter des noms de patrons aux anciennes classes. Les changements doivent enlever un problème concret : répéter la création des trois familles, disperser l’annulation ou obliger le client à connaître toute la partie administrative.</p>
+<table><tr><th>Point observé dans le DM2</th><th>Choix du DM3</th><th>Conséquence et limite</th></tr>
+<tr><td>Les trois familles existaient, sans point de création commun explicite.</td><td>Fabrique abstraite avec trois fabriques concrètes.</td><td>Le client travaille avec les mêmes méthodes. L’ajout d’un genre de produit oblige encore à modifier l’interface des fabriques.</td></tr>
+<tr><td>Les opérations administratives n’avaient pas de mécanisme d’annulation commun.</td><td>Interface Commande et historique unique.</td><td>L’ordre d’annulation est clair et les mêmes règles s’appliquent aux trois modes et aux prix. L’historique consomme de la mémoire.</td></tr>
+<tr><td>SystemeReservation était déjà un point d’entrée, mais plusieurs signatures restaient peu précises.</td><td>Méthodes Java typées et délégations explicites dans la façade.</td><td>On sait quelle information passe entre les classes. La façade doit rester une coordination pour ne pas accumuler les règles.</td></tr>
+<tr><td>Le modèle du DM2 reliait les voyages et les véhicules dans les deux sens.</td><td>Dans le code administratif livré ici, le domaine ne dépend pas des paquets applicatifs.</td><td>Le nouveau graphe de paquets est sans cycle. Cela ne prouve pas que tous les cycles du système complet sont réglés : l’affectation des véhicules reste à raccorder au modèle commun.</td></tr></table>
+<h3>Responsabilités et dépendances</h3><p>Le principe de responsabilité unique, ou SRP, m’a surtout aidé à décider où placer le code. La fabrique crée, la commande décrit un changement, l’historique choisit quoi annuler et le catalogue vérifie les données. La façade relie ces éléments. On garde ainsi les données et les règles qui vont ensemble, plutôt que de les déplacer dans l’interface utilisateur. <a href="#s4">[4, p. 4, 13 et 22]</a></p>
+<p>Pour l’inversion des dépendances, ou DIP, le client reçoit une <code>FabriqueTransport</code> et l’historique manipule des <code>Commande</code>. Ils n’ont pas à tester chaque classe concrète pour travailler. Il reste des contrôles de famille à l’entrée des fabriques et un choix de mode dans la façade. Ce sont des limites connues, pas une suppression de toute dépendance concrète. <a href="#s2">[2, p. 23]</a> <a href="#s3">[3, p. 17]</a></p>
+<p>Pour l’encapsulation, on ne donne pas accès aux collections internes modifiables. On retourne une liste en lecture seule et les entités fournies ne changent pas après leur construction. Cela protège aussi les anciennes valeurs conservées pour annuler. Le cours attire l’attention sur les collections exposées directement et sur les détails d’implémentation qui se retrouvent chez les clients. <a href="#s4">[4, p. 13-17]</a></p>
+<h2 id="java">8. Implémentation Java et vérification</h2>
+<p>Les classes et opérations du code correspondent aux nouveaux éléments du paquet <code>reservation</code> dans Visual Paradigm. On a exécuté la génération Java depuis le modèle pour vérifier la structure. Les sources remises contiennent les corps des méthodes, les validations et les imports nécessaires, avec les mêmes signatures que le design. Les fichiers générés bruts ne sont pas ajoutés en double à la remise. Les diagrammes de classes masquent parfois des accesseurs ou des constructeurs pour rester lisibles ; ces opérations restent dans le modèle natif.</p>
+<p>Le programme démarre avec trois <code>VoyageAerien</code>, trois <code>VoyageFerroviaire</code> et trois <code>VoyageMaritime</code>. Les croisières de démonstration passent par trois ports distincts et reviennent au port de départ. La démonstration affecte aussi un tarif, l’annule et affiche le résultat. Les données sont directement définies dans <code>Demo.donneesInitiales()</code>, comme le permet l’énoncé. <a href="#s1">[1, p. 4]</a></p>
+<p>La compilation a réussi avec Java 11. Les vérifications exécutées ont réussi : <strong>124 vérifications</strong>, portant notamment sur l’unicité des fabriques, les trois familles de produits, les annulations de créations, modifications et suppressions, le retour aux anciens prix, la propagation des références et les opérations refusées. Ce résultat concerne la partie livrée ici et ne remplace pas les tests d’intégration du système complet.</p>
+<p>Les instructions se trouvent dans <a href="Code/readme.txt">Code/readme.txt</a>. Les liens vers toutes les sources et leur contenu sont donnés à la fin de ce rapport.</p>
+<h2 id="sources">9. Sources</h2>
+<p class="note">Les pages indiquées ci-dessous sont les positions dans les PDF fournis. Dans le document sur les fabriques, le numéro imprimé sur une diapositive peut être différent.</p>
+<ol><li id="s1">Pascal Archambault, <em>IFT3911, Devoir maison 3, automne 2026</em>, énoncé fourni dans <code>a.pdf</code>, p. 1-6. <a href="https://pascalarchambault.com/IFT3911/A26/A3.html">Page du devoir</a>.</li>
+<li id="s2">Eugene Syriani, <em>Patrons de Fabriques</em>, notes du cours IFT3911, fichier <code>3.5.Fabriques.pdf</code>. Fabrique abstraite et participants : p. 18-23 du PDF ; conséquences et limites : p. 23-26. La p. 23 du PDF correspond à la diapositive imprimée 26.</li>
+<li id="s3">Eugene Syriani, <em>Autres patrons de conception</em>, notes du cours IFT3911, fichier <code>3.12.Autres patrons.pdf</code>. Façade : p. 5-7 ; règles générales : p. 17 ; lien avec Singleton : p. 22 et 29 ; annulation et Commande : p. 23 et 32.</li>
+<li id="s4">Eugene Syriani, <em>Mauvaises pratiques de conception (Design smells)</em>, notes du cours IFT3911, fichier <code>3.14.Smells de conception.pdf</code>. Abstraction : p. 3-5 ; encapsulation : p. 13-17 ; modularité et cycles : p. 22-29.</li>
+<li id="s5">Tarek Hireche et Martial Nemadeu Ngamako, <em>Rapport du DM2</em>, projet <code>Design/projet.vpp</code> et contraintes OCL, archive <code>IFT3911-DM2-Indigo.zip</code>. Base utilisée pour les noms, les familles de transport et le rôle de SystemeReservation.</li></ol>
+<h2>11. Fichiers et code de cette partie</h2><p>Le projet natif est <a href="Design/projet-DM3-Tarek.vpp">Design/projet-DM3-Tarek.vpp</a>. Les sept images sont incluses dans les sections précédentes. Le code complété se trouve dans <code>Code/src</code>. Les sources ci-dessous sont aussi intégrées au corps du rapport ; on peut ouvrir chaque fichier séparément.</p>
+<details><summary>Code/src/reservation/administration/AffecterPrix.java</summary><p><a href="Code/src/reservation/administration/AffecterPrix.java">Ouvrir le fichier Java</a></p><pre>package reservation.administration;
+import reservation.domaine.*; import java.math.BigDecimal;
+public final class AffecterPrix extends CommandeCatalogue { private final String id,classe; private final BigDecimal montant;
+ public AffecterPrix(Catalogue catalogue,String id,String classe,BigDecimal montant){super(catalogue);this.id=id;this.classe=classe;this.montant=montant;}
+ protected void appliquer(){catalogue.affecterPrix(id,classe,montant);}
+}
+</pre></details>
+<details><summary>Code/src/reservation/administration/Catalogue.java</summary><p><a href="Code/src/reservation/administration/Catalogue.java">Ouvrir le fichier Java</a></p><pre>package reservation.administration;
+import reservation.domaine.*;
+import java.util.*;
+import java.math.BigDecimal;
+public final class Catalogue {
+    static final class Etat {
+        final Map&lt;String,Entite&gt; entites;
+        final Map&lt;String,Map&lt;String,BigDecimal&gt;&gt; prix;
+        Etat(Map&lt;String,Entite&gt; e,Map&lt;String,Map&lt;String,BigDecimal&gt;&gt; p) {
+            entites=Collections.unmodifiableMap(new LinkedHashMap&lt;&gt;(e));
+            prix=Collections.unmodifiableMap(new LinkedHashMap&lt;&gt;(p));
+        }
+    }
+    private Etat etat=new Etat(Collections.emptyMap(),Collections.emptyMap());
+    Etat instantane() {
+        return etat;
+    }
+    void restaurer(Etat attendu,Etat ancien) {
+        if(etat!=attendu)throw new IllegalStateException(&quot;Catalogue modifie hors historique&quot;);
+        etat=ancien;
+    }
+    public List&lt;Entite&gt; consulter() {
+        return Collections.unmodifiableList(new ArrayList&lt;&gt;(etat.entites.values()));
+    }
+    public Entite trouver(String id) {
+        Entite e=etat.entites.get(id);
+        if(e==null)throw new IllegalArgumentException(&quot;Entite inconnue: &quot;+id);
+        return e;
+    }
+    public BigDecimal consulterPrix(String id,String classe) {
+        trouver(id);
+        return etat.prix.getOrDefault(id,Collections.emptyMap()).get(classe);
+    }
+    private void verifierReferences(Entite e) {
+        if(e instanceof Voyage) {
+            Voyage v=(Voyage)e;
+            List&lt;Entite&gt; references=new ArrayList&lt;&gt;(v.getEscales());
+            references.add(v.getTransporteur());
+            for(Entite r:references)if(etat.entites.get(r.getId())!=r)throw new IllegalArgumentException(&quot;Reference absente ou obsolete: &quot;+r.getId());
+        }
+    }
+    public void creer(Entite e) {
+        Objects.requireNonNull(e);
+        if(etat.entites.containsKey(e.getId()))throw new IllegalArgumentException(&quot;Identifiant deja utilise&quot;);
+        verifierReferences(e);
+        Map&lt;String,Entite&gt; m=new LinkedHashMap&lt;&gt;(etat.entites);
+        m.put(e.getId(),e);
+        etat=new Etat(m,etat.prix);
+    }
+    private void verifierNonReference(String id) {
+        for(Entite e:etat.entites.values())if(e instanceof Voyage) {
+            Voyage v=(Voyage)e;
+            if(v.getTransporteur().getId().equals(id)||v.getEscales().stream().anyMatch(p-&gt;p.getId().equals(id)))throw new IllegalStateException(&quot;Entite utilisee par un voyage&quot;);
+        }
+    }
+    public void modifier(Entite e) {
+        Entite old=trouver(e.getId());
+        if(old.getClass()!=e.getClass())throw new IllegalArgumentException(&quot;Type incompatible&quot;);
+        verifierReferences(e);
+        Map&lt;String,Entite&gt; m=new LinkedHashMap&lt;&gt;(etat.entites);
+        m.put(e.getId(),e);
+        if(e instanceof PointDeService || e instanceof Transporteur) {
+            for(Entite element:etat.entites.values()) if(element instanceof Voyage) {
+                Voyage v=(Voyage)element;
+                Transporteur t=v.getTransporteur();
+                boolean change=false;
+                if(t.getId().equals(e.getId())) {
+                    t=(Transporteur)e;
+                    change=true;
+                }
+                List&lt;PointDeService&gt; escales=new ArrayList&lt;&gt;();
+                for(PointDeService p:v.getEscales()) {
+                    if(p.getId().equals(e.getId())) {
+                        escales.add((PointDeService)e);
+                        change=true;
+                    }
+                    else escales.add(p);
+                }
+                if(change)m.put(v.getId(),v.avecReferences(t,escales));
+            }
+        }
+        etat=new Etat(m,etat.prix);
+    }
+    public void supprimer(String id) {
+        trouver(id);
+        verifierNonReference(id);
+        Map&lt;String,Entite&gt; m=new LinkedHashMap&lt;&gt;(etat.entites);
+        m.remove(id);
+        Map&lt;String,Map&lt;String,BigDecimal&gt;&gt; p=new LinkedHashMap&lt;&gt;(etat.prix);
+        p.remove(id);
+        etat=new Etat(m,p);
+    }
+    public void affecterPrix(String id,String classe,BigDecimal montant) {
+        if(!(trouver(id) instanceof Voyage)||classe==null||classe.trim().isEmpty()||montant==null||montant.signum()&lt;0)throw new IllegalArgumentException(&quot;Tarif invalide&quot;);
+        Map&lt;String,Map&lt;String,BigDecimal&gt;&gt; p=new LinkedHashMap&lt;&gt;(etat.prix);
+        Map&lt;String,BigDecimal&gt; t=new LinkedHashMap&lt;&gt;(p.getOrDefault(id,Collections.emptyMap()));
+        t.put(classe,montant);
+        p.put(id,Collections.unmodifiableMap(t));
+        etat=new Etat(etat.entites,p);
+    }
+}
+</pre></details>
+<details><summary>Code/src/reservation/administration/Commande.java</summary><p><a href="Code/src/reservation/administration/Commande.java">Ouvrir le fichier Java</a></p><pre>package reservation.administration;
+public interface Commande { void executer(); void annuler(); }
+</pre></details>
+<details><summary>Code/src/reservation/administration/CommandeCatalogue.java</summary><p><a href="Code/src/reservation/administration/CommandeCatalogue.java">Ouvrir le fichier Java</a></p><pre>package reservation.administration;
+public abstract class CommandeCatalogue implements Commande {
+ protected final Catalogue catalogue; private Catalogue.Etat avant,apres; private boolean executee;
+ protected CommandeCatalogue(Catalogue catalogue){this.catalogue=java.util.Objects.requireNonNull(catalogue);}
+ protected abstract void appliquer();
+ public final void executer(){if(executee)throw new IllegalStateException(&quot;Commande deja executee&quot;);Catalogue.Etat copie=catalogue.instantane();appliquer();avant=copie;apres=catalogue.instantane();executee=true;}
+ public final void annuler(){if(!executee)throw new IllegalStateException(&quot;Commande non executee&quot;);catalogue.restaurer(apres,avant);executee=false;}
+}
+</pre></details>
+<details><summary>Code/src/reservation/administration/CreerEntite.java</summary><p><a href="Code/src/reservation/administration/CreerEntite.java">Ouvrir le fichier Java</a></p><pre>package reservation.administration;
+import reservation.domaine.*; import java.math.BigDecimal;
+public final class CreerEntite extends CommandeCatalogue { private final Entite entite;
+ public CreerEntite(Catalogue catalogue,Entite entite){super(catalogue);this.entite=entite;}
+ protected void appliquer(){catalogue.creer(entite);}
+}
+</pre></details>
+<details><summary>Code/src/reservation/administration/HistoriqueCommandes.java</summary><p><a href="Code/src/reservation/administration/HistoriqueCommandes.java">Ouvrir le fichier Java</a></p><pre>package reservation.administration;
+import java.util.*;
+public final class HistoriqueCommandes {
+ private final Deque&lt;Commande&gt; historique=new ArrayDeque&lt;&gt;();
+ public void executer(Commande commande){Objects.requireNonNull(commande);if(historique.contains(commande))throw new IllegalStateException(&quot;Commande deja dans historique&quot;);commande.executer();historique.push(commande);}
+ public void annulerDerniere(){if(historique.isEmpty())throw new IllegalStateException(&quot;Historique vide&quot;);historique.peek().annuler();historique.pop();}
+ public int taille(){return historique.size();}
+}
+</pre></details>
+<details><summary>Code/src/reservation/administration/ModifierEntite.java</summary><p><a href="Code/src/reservation/administration/ModifierEntite.java">Ouvrir le fichier Java</a></p><pre>package reservation.administration;
+import reservation.domaine.*; import java.math.BigDecimal;
+public final class ModifierEntite extends CommandeCatalogue { private final Entite entite;
+ public ModifierEntite(Catalogue catalogue,Entite entite){super(catalogue);this.entite=entite;}
+ protected void appliquer(){catalogue.modifier(entite);}
+}
+</pre></details>
+<details><summary>Code/src/reservation/administration/SupprimerEntite.java</summary><p><a href="Code/src/reservation/administration/SupprimerEntite.java">Ouvrir le fichier Java</a></p><pre>package reservation.administration;
+import reservation.domaine.*; import java.math.BigDecimal;
+public final class SupprimerEntite extends CommandeCatalogue { private final String id;
+ public SupprimerEntite(Catalogue catalogue,String id){super(catalogue);this.id=id;}
+ protected void appliquer(){catalogue.supprimer(id);}
+}
+</pre></details>
+<details><summary>Code/src/reservation/application/Demo.java</summary><p><a href="Code/src/reservation/application/Demo.java">Ouvrir le fichier Java</a></p><pre>package reservation.application;
+import reservation.domaine.*;
+import reservation.creation.*;
+import java.time.LocalDateTime;
+import java.util.*;
+import java.math.BigDecimal;
+
+public final class Demo {
+    public static SystemeReservation donneesInitiales() {
+        SystemeReservation s = new SystemeReservation();
+        for (String mode : new String[]{&quot;avion&quot;, &quot;train&quot;, &quot;bateau&quot;}) {
+            FabriqueTransport f = s.fabrique(mode);
+            PointDeService o = f.creerPointDeService(mode.equals(&quot;avion&quot;) ? &quot;YUL&quot; : &quot;DEP&quot;, &quot;Depart&quot;);
+            PointDeService d = f.creerPointDeService(mode.equals(&quot;avion&quot;) ? &quot;YYZ&quot; : &quot;ARR&quot;, &quot;Arrivee&quot;);
+            Transporteur t = f.creerTransporteur(mode.equals(&quot;avion&quot;) ? &quot;AC&quot; : &quot;TR&quot;, &quot;Transporteur&quot;);
+            s.creer(o); s.creer(d); s.creer(t);
+            List&lt;PointDeService&gt; escales = Arrays.asList(o, d);
+            if (mode.equals(&quot;bateau&quot;)) {
+                PointDeService e = f.creerPointDeService(&quot;ESC&quot;, &quot;Troisieme port&quot;);
+                s.creer(e);
+                escales = Arrays.asList(o, d, e, o);
+            }
+            for (int i = 1; i &lt;= 3; i++) {
+                String id = mode.equals(&quot;avion&quot;) ? String.format(&quot;AC%04d&quot;, i) : mode + &quot;-&quot; + i;
+                LocalDateTime dep = LocalDateTime.of(2026, 12, 10 + i, 10, 0);
+                s.creer(f.creerVoyage(id, t, escales, dep, dep.plusHours(2)));
+            }
+        }
+        return s;
+    }
+    public static void main(String[] args) {
+        SystemeReservation s = donneesInitiales();
+        for (Entite e : s.consulter()) System.out.println(e.getClass().getSimpleName() + &quot; &quot; + e.getId());
+        s.affecterPrix(&quot;AC0001&quot;, &quot;Economie&quot;, new BigDecimal(&quot;237.00&quot;));
+        System.out.println(&quot;Prix ajoute : &quot; + s.consulterPrix(&quot;AC0001&quot;, &quot;Economie&quot;));
+        s.annuler();
+        System.out.println(&quot;Prix apres annulation : &quot; + s.consulterPrix(&quot;AC0001&quot;, &quot;Economie&quot;));
+    }
+}
+</pre></details>
+<details><summary>Code/src/reservation/application/SystemeReservation.java</summary><p><a href="Code/src/reservation/application/SystemeReservation.java">Ouvrir le fichier Java</a></p><pre>package reservation.application;
+import reservation.domaine.*;
+import reservation.creation.*;
+import reservation.administration.*;
+import java.util.*;
+import java.math.BigDecimal;
+public final class SystemeReservation {
+    private final Catalogue catalogue=new Catalogue();
+    private final HistoriqueCommandes historique=new HistoriqueCommandes();
+    public FabriqueTransport fabrique(String mode) {
+        switch(mode.toLowerCase(Locale.ROOT)) {
+            case &quot;avion&quot;:return FabriqueAerienne.getInstance();
+            case &quot;train&quot;:return FabriqueFerroviaire.getInstance();
+            case &quot;bateau&quot;:return FabriqueMaritime.getInstance();
+            default:throw new IllegalArgumentException(&quot;Mode inconnu&quot;);
+        }
+    }
+    public void creer(Entite e) {
+        historique.executer(new CreerEntite(catalogue,e));
+    }
+    public void modifier(Entite e) {
+        historique.executer(new ModifierEntite(catalogue,e));
+    }
+    public void supprimer(String id) {
+        historique.executer(new SupprimerEntite(catalogue,id));
+    }
+    public void affecterPrix(String id,String classe,BigDecimal montant) {
+        historique.executer(new AffecterPrix(catalogue,id,classe,montant));
+    }
+    public void annuler() {
+        historique.annulerDerniere();
+    }
+    public List&lt;Entite&gt; consulter() {
+        return catalogue.consulter();
+    }
+    public Entite trouver(String id) {
+        return catalogue.trouver(id);
+    }
+    public BigDecimal consulterPrix(String id,String classe) {
+        return catalogue.consulterPrix(id,classe);
+    }
+}
+</pre></details>
+<details><summary>Code/src/reservation/creation/FabriqueAerienne.java</summary><p><a href="Code/src/reservation/creation/FabriqueAerienne.java">Ouvrir le fichier Java</a></p><pre>package reservation.creation;
+import reservation.domaine.*;
+import java.time.LocalDateTime;
+import java.util.List;
+
+public final class FabriqueAerienne extends FabriqueTransport {
+    private static final FabriqueAerienne INSTANCE = new FabriqueAerienne();
+    private FabriqueAerienne() {}
+    public static FabriqueAerienne getInstance() { return INSTANCE; }
+    public Aeroport creerPointDeService(String code, String nom) { return new Aeroport(code, nom); }
+    public CompagnieAerienne creerTransporteur(String code, String nom) { return new CompagnieAerienne(code, nom); }
+    public VoyageAerien creerVoyage(String id, Transporteur transporteur, List&lt;PointDeService&gt; escales,
+                                   LocalDateTime depart, LocalDateTime arrivee) {
+        if (!(transporteur instanceof CompagnieAerienne)) throw new IllegalArgumentException(&quot;Transporteur de famille incompatible&quot;);
+        return new VoyageAerien(id, (CompagnieAerienne)transporteur, escales, depart, arrivee);
+    }
+}
+</pre></details>
+<details><summary>Code/src/reservation/creation/FabriqueFerroviaire.java</summary><p><a href="Code/src/reservation/creation/FabriqueFerroviaire.java">Ouvrir le fichier Java</a></p><pre>package reservation.creation;
+import reservation.domaine.*;
+import java.time.LocalDateTime;
+import java.util.List;
+
+public final class FabriqueFerroviaire extends FabriqueTransport {
+    private static final FabriqueFerroviaire INSTANCE = new FabriqueFerroviaire();
+    private FabriqueFerroviaire() {}
+    public static FabriqueFerroviaire getInstance() { return INSTANCE; }
+    public Gare creerPointDeService(String code, String nom) { return new Gare(code, nom); }
+    public LigneTrain creerTransporteur(String code, String nom) { return new LigneTrain(code, nom); }
+    public VoyageFerroviaire creerVoyage(String id, Transporteur transporteur, List&lt;PointDeService&gt; escales,
+                                   LocalDateTime depart, LocalDateTime arrivee) {
+        if (!(transporteur instanceof LigneTrain)) throw new IllegalArgumentException(&quot;Transporteur de famille incompatible&quot;);
+        return new VoyageFerroviaire(id, (LigneTrain)transporteur, escales, depart, arrivee);
+    }
+}
+</pre></details>
+<details><summary>Code/src/reservation/creation/FabriqueMaritime.java</summary><p><a href="Code/src/reservation/creation/FabriqueMaritime.java">Ouvrir le fichier Java</a></p><pre>package reservation.creation;
+import reservation.domaine.*;
+import java.time.LocalDateTime;
+import java.util.List;
+
+public final class FabriqueMaritime extends FabriqueTransport {
+    private static final FabriqueMaritime INSTANCE = new FabriqueMaritime();
+    private FabriqueMaritime() {}
+    public static FabriqueMaritime getInstance() { return INSTANCE; }
+    public Port creerPointDeService(String code, String nom) { return new Port(code, nom); }
+    public CompagnieCroisiere creerTransporteur(String code, String nom) { return new CompagnieCroisiere(code, nom); }
+    public VoyageMaritime creerVoyage(String id, Transporteur transporteur, List&lt;PointDeService&gt; escales,
+                                   LocalDateTime depart, LocalDateTime arrivee) {
+        if (!(transporteur instanceof CompagnieCroisiere)) throw new IllegalArgumentException(&quot;Transporteur de famille incompatible&quot;);
+        return new VoyageMaritime(id, (CompagnieCroisiere)transporteur, escales, depart, arrivee);
+    }
+}
+</pre></details>
+<details><summary>Code/src/reservation/creation/FabriqueTransport.java</summary><p><a href="Code/src/reservation/creation/FabriqueTransport.java">Ouvrir le fichier Java</a></p><pre>package reservation.creation;
+import reservation.domaine.*;
+import java.time.LocalDateTime;
+import java.util.List;
+
+public abstract class FabriqueTransport {
+    public abstract PointDeService creerPointDeService(String code, String nom);
+    public abstract Transporteur creerTransporteur(String code, String nom);
+    public abstract Voyage creerVoyage(String id, Transporteur transporteur, List&lt;PointDeService&gt; escales,
+                                      LocalDateTime depart, LocalDateTime arrivee);
+}
+</pre></details>
+<details><summary>Code/src/reservation/domaine/Aeroport.java</summary><p><a href="Code/src/reservation/domaine/Aeroport.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+public final class Aeroport extends PointDeService { public Aeroport(String code,String nom) { super(code,nom); if(!getCode().matches(&quot;[A-Z]{3}&quot;)) throw new IllegalArgumentException(&quot;Code invalide&quot;); } }
+</pre></details>
+<details><summary>Code/src/reservation/domaine/CompagnieAerienne.java</summary><p><a href="Code/src/reservation/domaine/CompagnieAerienne.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+public final class CompagnieAerienne extends Transporteur { public CompagnieAerienne(String code,String nom) { super(code,nom); if(!getCode().matches(&quot;[A-Z]{2}&quot;)) throw new IllegalArgumentException(&quot;Code invalide&quot;); } }
+</pre></details>
+<details><summary>Code/src/reservation/domaine/CompagnieCroisiere.java</summary><p><a href="Code/src/reservation/domaine/CompagnieCroisiere.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+public final class CompagnieCroisiere extends Transporteur { public CompagnieCroisiere(String code,String nom) { super(code,nom);  } }
+</pre></details>
+<details><summary>Code/src/reservation/domaine/Entite.java</summary><p><a href="Code/src/reservation/domaine/Entite.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+public interface Entite { String getId(); }
+</pre></details>
+<details><summary>Code/src/reservation/domaine/Gare.java</summary><p><a href="Code/src/reservation/domaine/Gare.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+public final class Gare extends PointDeService { public Gare(String code,String nom) { super(code,nom);  } }
+</pre></details>
+<details><summary>Code/src/reservation/domaine/LigneTrain.java</summary><p><a href="Code/src/reservation/domaine/LigneTrain.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+public final class LigneTrain extends Transporteur { public LigneTrain(String code,String nom) { super(code,nom);  } }
+</pre></details>
+<details><summary>Code/src/reservation/domaine/PointDeService.java</summary><p><a href="Code/src/reservation/domaine/PointDeService.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+public abstract class PointDeService implements Entite {
+ private final String code; private final String nom;
+ protected PointDeService(String code,String nom) {
+  if(code==null || code.trim().isEmpty() || nom==null || nom.trim().isEmpty()) throw new IllegalArgumentException(&quot;Code et nom requis&quot;);
+  this.code=code.trim().toUpperCase(java.util.Locale.ROOT); this.nom=nom.trim();
+ }
+ public final String getId() { return getClass().getSimpleName()+&quot;:&quot;+code; }
+ public final String getCode() { return code; } public final String getNom() { return nom; }
+}
+</pre></details>
+<details><summary>Code/src/reservation/domaine/Port.java</summary><p><a href="Code/src/reservation/domaine/Port.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+public final class Port extends PointDeService { public Port(String code,String nom) { super(code,nom);  } }
+</pre></details>
+<details><summary>Code/src/reservation/domaine/Transporteur.java</summary><p><a href="Code/src/reservation/domaine/Transporteur.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+public abstract class Transporteur implements Entite {
+ private final String code; private final String nom;
+ protected Transporteur(String code,String nom) {
+  if(code==null || code.trim().isEmpty() || nom==null || nom.trim().isEmpty()) throw new IllegalArgumentException(&quot;Code et nom requis&quot;);
+  this.code=code.trim().toUpperCase(java.util.Locale.ROOT); this.nom=nom.trim();
+ }
+ public final String getId() { return getClass().getSimpleName()+&quot;:&quot;+code; }
+ public final String getCode() { return code; } public final String getNom() { return nom; }
+}
+</pre></details>
+<details><summary>Code/src/reservation/domaine/Voyage.java</summary><p><a href="Code/src/reservation/domaine/Voyage.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+import java.time.LocalDateTime;
+import java.util.*;
+
+/** Les objets du domaine sont immuables pour conserver des annulations fiables. */
+public abstract class Voyage implements Entite {
+    private final String id;
+    private final Transporteur transporteur;
+    private final List&lt;PointDeService&gt; escales;
+    private final LocalDateTime depart, arrivee;
+
+    protected Voyage(String id, Transporteur transporteur, List&lt;PointDeService&gt; escales,
+                     LocalDateTime depart, LocalDateTime arrivee) {
+        if (id == null || id.trim().isEmpty() || transporteur == null || escales == null
+                || escales.size() &lt; 2 || depart == null || arrivee == null || !arrivee.isAfter(depart)) {
+            throw new IllegalArgumentException(&quot;Voyage incomplet ou horaire invalide&quot;);
+        }
+        for (PointDeService lieu : escales) Objects.requireNonNull(lieu, &quot;Escale absente&quot;);
+        this.id = id.trim().toUpperCase(Locale.ROOT);
+        this.transporteur = transporteur;
+        this.escales = Collections.unmodifiableList(new ArrayList&lt;&gt;(escales));
+        this.depart = depart;
+        this.arrivee = arrivee;
+    }
+
+    public final String getId() { return id; }
+    public final Transporteur getTransporteur() { return transporteur; }
+    public final List&lt;PointDeService&gt; getEscales() { return escales; }
+    public final PointDeService getOrigine() { return escales.get(0); }
+    public final PointDeService getDestination() { return escales.get(escales.size() - 1); }
+    public final LocalDateTime getDepart() { return depart; }
+    public final LocalDateTime getArrivee() { return arrivee; }
+
+    /** Remplace les references lors de la modification d&#x27;un lieu ou transporteur. */
+    public abstract Voyage avecReferences(Transporteur transporteur, List&lt;PointDeService&gt; escales);
+}
+</pre></details>
+<details><summary>Code/src/reservation/domaine/VoyageAerien.java</summary><p><a href="Code/src/reservation/domaine/VoyageAerien.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+import java.time.LocalDateTime;
+import java.util.*;
+
+public final class VoyageAerien extends Voyage {
+    public VoyageAerien(String id, CompagnieAerienne t, List&lt;PointDeService&gt; escales,
+                         LocalDateTime dep, LocalDateTime arr) {
+        super(id, t, escales, dep, arr);
+        for (PointDeService lieu : getEscales()) if (!(lieu instanceof Aeroport)) throw new IllegalArgumentException(&quot;Escale de famille incompatible&quot;);
+        if (!getId().matches(t.getCode() + &quot;[0-9]{4}&quot;)) throw new IllegalArgumentException(&quot;Identifiant de vol invalide&quot;);
+        if (getOrigine().getId().equals(getDestination().getId())) throw new IllegalArgumentException(&quot;Aeroports de depart et arrivee identiques&quot;);
+    }
+    public Voyage avecReferences(Transporteur t, List&lt;PointDeService&gt; escales) {
+        if (!(t instanceof CompagnieAerienne)) throw new IllegalArgumentException(&quot;Transporteur incompatible&quot;);
+        return new VoyageAerien(getId(), (CompagnieAerienne)t, escales, getDepart(), getArrivee());
+    }
+}
+</pre></details>
+<details><summary>Code/src/reservation/domaine/VoyageFerroviaire.java</summary><p><a href="Code/src/reservation/domaine/VoyageFerroviaire.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+import java.time.LocalDateTime;
+import java.util.*;
+
+public final class VoyageFerroviaire extends Voyage {
+    public VoyageFerroviaire(String id, LigneTrain t, List&lt;PointDeService&gt; escales,
+                         LocalDateTime dep, LocalDateTime arr) {
+        super(id, t, escales, dep, arr);
+        for (PointDeService lieu : getEscales()) if (!(lieu instanceof Gare)) throw new IllegalArgumentException(&quot;Escale de famille incompatible&quot;);
+        Set&lt;String&gt; gares = new HashSet&lt;&gt;();
+        for (PointDeService lieu : getEscales()) if (!gares.add(lieu.getId())) throw new IllegalArgumentException(&quot;Gare repetee&quot;);
+    }
+    public Voyage avecReferences(Transporteur t, List&lt;PointDeService&gt; escales) {
+        if (!(t instanceof LigneTrain)) throw new IllegalArgumentException(&quot;Transporteur incompatible&quot;);
+        return new VoyageFerroviaire(getId(), (LigneTrain)t, escales, getDepart(), getArrivee());
+    }
+}
+</pre></details>
+<details><summary>Code/src/reservation/domaine/VoyageMaritime.java</summary><p><a href="Code/src/reservation/domaine/VoyageMaritime.java">Ouvrir le fichier Java</a></p><pre>package reservation.domaine;
+import java.time.LocalDateTime;
+import java.util.*;
+
+public final class VoyageMaritime extends Voyage {
+    public VoyageMaritime(String id, CompagnieCroisiere t, List&lt;PointDeService&gt; escales,
+                         LocalDateTime dep, LocalDateTime arr) {
+        super(id, t, escales, dep, arr);
+        for (PointDeService lieu : getEscales()) if (!(lieu instanceof Port)) throw new IllegalArgumentException(&quot;Escale de famille incompatible&quot;);
+        if (!getOrigine().getId().equals(getDestination().getId())) throw new IllegalArgumentException(&quot;La croisiere doit revenir au port de depart&quot;);
+        Set&lt;String&gt; ports = new HashSet&lt;&gt;();
+        for (PointDeService lieu : getEscales()) ports.add(lieu.getId());
+        if (ports.size() &lt; 3) throw new IllegalArgumentException(&quot;Trois ports distincts requis&quot;);
+        if (arr.isAfter(dep.plusDays(14))) throw new IllegalArgumentException(&quot;Croisiere de plus de 14 jours&quot;);
+    }
+    public Voyage avecReferences(Transporteur t, List&lt;PointDeService&gt; escales) {
+        if (!(t instanceof CompagnieCroisiere)) throw new IllegalArgumentException(&quot;Transporteur incompatible&quot;);
+        return new VoyageMaritime(getId(), (CompagnieCroisiere)t, escales, getDepart(), getArrivee());
+    }
+}
+</pre></details>
+</body></html>
